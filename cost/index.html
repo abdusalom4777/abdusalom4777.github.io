@@ -349,11 +349,46 @@ function load(){
   sync('','загрузка…');
   return api({action:'costGetAll'}).then(function(res){D=res;sync('ok','✓ данные из таблицы');alertBox('');renderAll();}).catch(handleErr);
 }
+// Очередь: правки не теряются, пока сервер сохраняет предыдущую. Перерисовка — только когда очередь пуста,
+// и с сохранением клетки, в которой сейчас курсор (её набранное значение не затирается).
+var saveQueue=[],saving=false;
 function save(body,okText){
-  if(busy) return Promise.resolve();
-  busy=true; sync('','сохранение…');
-  return api(body).then(function(res){D=res;sync('ok',okText||'✓ сохранено');alertBox('');renderAll();})
-    .catch(handleErr).then(function(){busy=false;});
+  return new Promise(function(done){saveQueue.push({body:body,ok:okText,done:done});pumpSave();});
+}
+function pumpSave(){
+  if(saving) return;
+  var job=saveQueue.shift(); if(!job) return;
+  saving=busy=true; sync('','сохранение…'+(saveQueue.length?' (ещё '+saveQueue.length+')':''));
+  api(job.body).then(function(res){
+    // промежуточный ответ не содержит правок, что ещё в очереди, — берём данные сервера только в конце
+    if(!saveQueue.length){D=res;sync('ok',job.ok||'✓ сохранено');alertBox('');renderKeepFocus();}
+  }).catch(handleErr).then(function(){saving=busy=false;job.done();pumpSave();});
+}
+function fieldKey(el){
+  if(!el||!el.dataset) return '';
+  var d=el.dataset,k=[];for(var x in d)k.push(x+'='+d[x]);
+  return k.length?k.sort().join('&'):(el.id?'#'+el.id:'');
+}
+function renderKeepFocus(){
+  var a=document.activeElement,key=(a&&a.tagName==='INPUT')?fieldKey(a):'',val=key?a.value:null,s=null,e=null;
+  try{s=a.selectionStart;e=a.selectionEnd;}catch(x){}
+  renderAll();
+  if(!key) return;
+  var b=[].find.call(document.querySelectorAll('input'),function(x){return fieldKey(x)===key;});
+  if(!b) return;
+  if(b.type!=='checkbox') b.value=val;
+  b.focus();
+  try{if(s!=null)b.setSelectionRange(s,e);}catch(x){}
+}
+// Сразу пересчитать на экране, не дожидаясь сервера
+function applyLocal(d,t){
+  var n=function(v){v=cleanNum(v);return v===''?'':parseFloat(v);};
+  if(d.hour){var h=(D.hour||[]).find(function(x){return x.id===d.hour;});if(h)h[d.f]=d.f==='auto'?t.checked:n(t.value);}
+  else if(d.set){D.settings[d.set]=n(t.value);}
+  else if(d.list){var L=D[{color:'colors',pack:'packs',salary:'salary',admin:'admin'}[d.list]]||[];
+    var it=L.find(function(x){return x.name===d.name;});if(it)it.price=n(t.value);}
+  else return;
+  setTimeout(renderKeepFocus,0); // после того как Tab/клик перевёл курсор в следующую клетку
 }
 
 // ---- расчёт ----
@@ -663,14 +698,17 @@ document.addEventListener('change',function(e){
       save({action:'costSetMold',id:d.mold,field:'client',value:t.checked?'1':''});
     } else save({action:'costSetMold',id:d.mold,field:d.f,value:t.value});
   } else if(d.list){
+    applyLocal(d,t);
     save({action:'costSetListItem',list:d.list,name:d.name,price:cleanNum(t.value)},'✓ цена сохранена');
   } else if(d.grade){
     save({action:'costSetPrice',grade:d.grade,price:cleanNum(t.value)},'✓ цена сохранена');
   } else if(d.hour){
+    applyLocal(d,t);
     save({action:'costSetHour',machine:d.hour,field:d.f,value:d.f==='auto'?(t.checked?'1':''):cleanNum(t.value)});
   } else if(d.mach){
     save({action:'costSetMachine',machine:d.mach,field:d.f,value:cleanNum(t.value)});
   } else if(d.set){
+    applyLocal(d,t);
     save({action:'costSetSetting',name:d.set,value:cleanNum(t.value)});
   } else if(t.id==='t-margin'||t.id==='t-vat'){
     lsSet('cost_'+t.id,t.checked?'1':'');renderMolds();
