@@ -108,6 +108,7 @@ input.pend{background:var(--amber-bg);border-color:var(--amber);font-weight:600}
     <button class="tab" data-tab="new">Новый расчёт</button>
     <button class="tab" data-tab="raw">Сырьё, краситель, упаковка</button>
     <button class="tab" data-tab="machines">Станки</button>
+    <button class="tab" data-tab="hour">Станко-час</button>
     <button class="tab" data-tab="settings">Настройки</button>
   </div>
 
@@ -228,6 +229,63 @@ input.pend{background:var(--amber-bg);border-color:var(--amber);font-weight:600}
     </div>
   </div>
 
+  <!-- СТАНКО-ЧАС -->
+  <div class="panel" id="tab-hour">
+    <div id="hour-old" class="msg msg-info" style="display:none">Вкладке нужен новый Cost.gs в Apps Script: вставьте его и сделайте новую версию развёртывания.</div>
+    <div class="card">
+      <div class="card-head"><span class="card-title">Сколько стоит станок, сум</span><span class="muted" id="hour-sum"></span></div>
+      <div class="scroll"><table>
+        <thead><tr><th>Станок</th><th class="num">Электричество<br>/мес</th><th class="num">Зарплата + админ.<br>/мес</th><th class="num">KPI наладчиков<br>/мес</th>
+          <th class="num">Амортизация<br>/мес</th><th class="num">Ремонт<br>/мес</th><th class="num">Итого<br>за месяц</th><th class="num">За сутки</th><th class="num">За час</th></tr></thead>
+        <tbody id="hour-res"></tbody>
+      </table></div>
+      <div class="hint">
+        Электричество = (кВт станка + кВт доп.) × загрузка % × тариф × часов в сутки × рабочих дней.
+        Зарплата и админ. расходы цеха делятся между станками <b>по весу</b> (вес 2 платит вдвое больше, чем вес 1; вес 0 — не участвует).<br>
+        KPI = (младший + старший, если станок в авто-режиме) × рабочих дней, при 100% нормы. Амортизация = цена $ × курс ÷ (лет × 12).<br>
+        Сутки = месяц ÷ рабочих дней. Час = сутки ÷ часов в сутки (из вкладки «Станки»).
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head"><span class="card-title">Данные станков</span></div>
+      <div class="scroll"><table>
+        <thead><tr><th>Станок</th><th class="num">кВт станка</th><th class="num">кВт доп.<br><span style="font-weight:400">чиллер, компрессор…</span></th><th class="num">Загрузка %</th>
+          <th class="num">Вес</th><th class="num">Цена станка, $</th><th class="num">Срок, лет</th><th class="num">Ремонт, сум/мес</th><th>Авто</th></tr></thead>
+        <tbody id="hour-in"></tbody>
+      </table></div>
+      <div class="hint">Загрузка — какая доля паспортной мощности реально тратится (ТЭНы и мотор не всё время на максимуме), обычно 50–70%. Цена станка пустая — амортизации нет.</div>
+    </div>
+    <div class="card">
+      <div class="card-head"><span class="card-title">Общие расходы цеха в месяц</span><span class="muted" id="hour-shared"></span></div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:0">
+        <div style="border-right:1px solid var(--border)">
+          <div class="hint" style="font-weight:600;color:var(--text)">Зарплата (оклады) <span class="muted" id="sum-salary"></span></div>
+          <table><tbody id="salary-body"></tbody></table>
+          <div class="grid-form"><input id="ns-name" placeholder="Статья" style="width:180px"><input id="ns-price" class="n" placeholder="сум/мес" inputmode="numeric"><button class="btn btn-dark" data-list-add="salary">Добавить</button></div>
+        </div>
+        <div>
+          <div class="hint" style="font-weight:600;color:var(--text)">Административные расходы <span class="muted" id="sum-admin"></span></div>
+          <table><tbody id="admin-body"></tbody></table>
+          <div class="grid-form"><input id="na-name" placeholder="Статья" style="width:180px"><input id="na-price" class="n" placeholder="сум/мес" inputmode="numeric"><button class="btn btn-dark" data-list-add="admin">Добавить</button></div>
+        </div>
+      </div>
+      <div class="hint">KPI наладчиков сюда не вписывать — он считается по станкам автоматически.</div>
+    </div>
+    <div class="card">
+      <div class="card-head"><span class="card-title">Параметры</span></div>
+      <div class="grid-form" id="hour-settings"></div>
+      <div class="hint">Надбавка по сырью: на PET и ABS станок греется сильнее — сутки дороже на этот %. Начальные % взяты из прежних цен (T1: PP 1,5 · ABS 1,6 · PET 1,7 млн).</div>
+    </div>
+    <div class="card">
+      <div class="card-head"><span class="card-title">Сравнение с вкладкой «Станки» (сум/сутки)</span></div>
+      <div class="scroll"><table>
+        <thead id="hour-cmp-head"></thead>
+        <tbody id="hour-cmp"></tbody>
+      </table></div>
+      <div class="hint">Сверху — расчёт, снизу серым — что сейчас вписано во вкладке «Станки» и идёт в цену деталей. «Применить» переносит расчёт туда (только по сырью, на котором станок уже работает).</div>
+    </div>
+  </div>
+
   <!-- НАСТРОЙКИ -->
   <div class="panel" id="tab-settings">
     <div class="card">
@@ -332,7 +390,7 @@ function calcMold(m){
 function renderAll(){
   document.getElementById('l-margin').textContent=settingsVal('Маржа %',0)+'%';
   document.getElementById('l-vat').textContent=settingsVal('НДС %',0)+'%';
-  renderMolds();renderRaw();renderMachines();renderSettings();renderNew();
+  renderMolds();renderRaw();renderMachines();renderHour();renderSettings();renderNew();
 }
 function opts(list,cur,empty,labels){
   var h='<option value="">'+(empty||'—')+'</option>',found=false;
@@ -433,8 +491,95 @@ function renderMachines(){
       '<td class="num"><input class="s" data-mach="'+esc(m.id)+'" data-f="hours" value="'+esc(m.hours)+'" inputmode="decimal"></td></tr>';
   }).join('');
 }
+// ---- станко-час ----
+var HOUR_SET=/^(Тариф эл|Рабочих дней|KPI |Надбавка )/;
+function sumList(L){return (L||[]).reduce(function(s,x){return s+(x.price>0?x.price:0);},0);}
+function calcHours(){
+  var out={},hours=D.hour||[];
+  var tariff=settingsVal('Тариф эл., сум/кВт·ч',''),days=settingsVal('Рабочих дней в месяц',26);
+  var kpiJ=settingsVal('KPI младшего, сум/станок/сутки',25000),kpiS=settingsVal('KPI старшего (авто), сум/станок/сутки',10000);
+  var kurs=settingsVal('Курс $',0);
+  if(!(days>0)) days=26;
+  var shared=sumList(D.salary)+sumList(D.admin);
+  var rows=hours.filter(function(h){return D.machines.some(function(m){return m.id===h.id;});});
+  function wt(h){return h.weight===''?1:Math.max(0,h.weight);}
+  var wsum=rows.reduce(function(s,h){return s+wt(h);},0);
+  rows.forEach(function(h){
+    var mach=D.machines.find(function(m){return m.id===h.id;});
+    var hd=mach.hours>0?mach.hours:20,why=[],elec=null;
+    var load=h.load===''?60:h.load;
+    if(!(h.kw>0)) why.push('нет кВт');
+    else if(!(tariff>0)) why.push('нет тарифа эл.');
+    else elec=(h.kw+(h.kwAux>0?h.kwAux:0))*load/100*tariff*hd*days;
+    var share=wsum>0?shared*wt(h)/wsum:0;
+    var kpi=(kpiJ+(h.auto?kpiS:0))*days;
+    var amort=0;
+    if(h.usd>0){
+      if(!(kurs>0)) why.push('нет курса $');
+      else if(h.years>0) amort=h.usd*kurs/(h.years*12);
+      else why.push('нет срока службы');
+    }
+    var repair=h.repair>0?h.repair:0;
+    var month=why.length?null:elec+share+kpi+amort+repair;
+    var day=month!=null?month/days:null;
+    var cats={};
+    if(day!=null) D.cats.forEach(function(c){
+      if(mach.day[c]!=='') cats[c]=Math.round(day*(1+settingsVal('Надбавка '+c+' %',0)/100));
+    });
+    out[h.id]={why:why,elec:elec,share:share,kpi:kpi,amort:amort,repair:repair,month:month,day:day,hour:day!=null?day/hd:null,hd:hd,cats:cats};
+  });
+  return out;
+}
+function renderHour(){
+  var old=!D.hour;
+  document.getElementById('hour-old').style.display=old?'block':'none';
+  if(old) return;
+  var C=calcHours(),ok=0,total=0;
+  document.getElementById('hour-res').innerHTML=D.hour.filter(function(h){return C[h.id];}).map(function(h){
+    var c=C[h.id],mach=D.machines.find(function(m){return m.id===h.id;});
+    if(c.month!=null){ok++;total+=c.month;}
+    return '<tr><td><b>'+esc(h.id)+'</b> <span class="muted">'+esc(mach.model)+'</span>'+(h.auto?' <span class="tag tag-blue">авто</span>':'')+'</td>'+
+      '<td class="num">'+fmt(c.elec)+'</td><td class="num">'+fmt(c.share)+'</td><td class="num">'+fmt(c.kpi)+'</td>'+
+      '<td class="num">'+(c.amort?fmt(c.amort):'—')+'</td><td class="num">'+(c.repair?fmt(c.repair):'—')+'</td>'+
+      (c.month!=null?'<td class="num total">'+fmt(c.month)+'</td><td class="num">'+fmt(c.day)+'</td><td class="num price">'+fmt(c.hour)+'<div class="muted" style="font-size:11px;font-weight:400">'+fmt(c.hd,1)+' ч/сут</div></td>'
+        :'<td colspan="3" class="why">'+esc(c.why.join(', '))+'</td>')+'</tr>';
+  }).join('')||'<tr><td colspan="9" class="muted" style="padding:16px">Нет станков</td></tr>';
+  document.getElementById('hour-sum').textContent=ok?'все посчитанные станки: '+fmt(total)+' сум/мес':'';
+  function inp(h,f,cls,ph){return '<td class="num"><input class="'+cls+'" data-hour="'+esc(h.id)+'" data-f="'+f+'" value="'+esc(h[f])+'" inputmode="decimal" placeholder="'+(ph||'—')+'"></td>';}
+  document.getElementById('hour-in').innerHTML=D.hour.filter(function(h){return C[h.id];}).map(function(h){
+    return '<tr><td><b>'+esc(h.id)+'</b></td>'+inp(h,'kw','s')+inp(h,'kwAux','s')+inp(h,'load','s','60')+inp(h,'weight','xs','1')+
+      inp(h,'usd','n')+inp(h,'years','xs')+inp(h,'repair','n')+
+      '<td><input type="checkbox" data-hour="'+esc(h.id)+'" data-f="auto"'+(h.auto?' checked':'')+'></td></tr>';
+  }).join('');
+  [['salary','salary-body',D.salary,'sum-salary'],['admin','admin-body',D.admin,'sum-admin']].forEach(function(L){
+    document.getElementById(L[1]).innerHTML=(L[2]||[]).map(function(x){
+      return '<tr><td>'+esc(x.name)+'</td><td class="num"><input class="n" data-list="'+L[0]+'" data-name="'+esc(x.name)+'" value="'+esc(x.price)+'" inputmode="numeric" placeholder="0"></td>'+
+        '<td style="text-align:right"><button class="btn btn-sm" data-list-del="'+L[0]+'" data-name="'+esc(x.name)+'" title="Удалить">🗑</button></td></tr>';
+    }).join('')||'<tr><td class="muted" style="padding:12px">Список пуст</td></tr>';
+    document.getElementById(L[3]).textContent='· '+fmt(sumList(L[2]))+' сум';
+  });
+  document.getElementById('hour-shared').textContent='итого '+fmt(sumList(D.salary)+sumList(D.admin))+' сум/мес';
+  document.getElementById('hour-settings').innerHTML=Object.keys(D.settings).filter(function(k){return HOUR_SET.test(k);}).map(function(k){
+    return '<label style="display:flex;align-items:center;gap:6px">'+esc(k)+' <input class="n" data-set="'+esc(k)+'" value="'+esc(D.settings[k])+'" inputmode="decimal" placeholder="впишите"></label>';
+  }).join('');
+  document.getElementById('hour-cmp-head').innerHTML='<tr><th>Станок</th>'+D.cats.map(function(c){return '<th class="num">'+c+'</th>';}).join('')+'<th></th></tr>';
+  document.getElementById('hour-cmp').innerHTML=D.machines.filter(function(m){return C[m.id];}).map(function(m){
+    var c=C[m.id],diff=false;
+    var cells=D.cats.map(function(cat){
+      if(m.day[cat]==='') return '<td class="num muted">—</td>';
+      var v=c.cats[cat];
+      if(v==null) return '<td class="num"><span class="muted">'+fmt(m.day[cat])+'</span></td>';
+      if(v!==m.day[cat]) diff=true;
+      var pct=m.day[cat]>0?Math.round((v/m.day[cat]-1)*100):null;
+      return '<td class="num"><b>'+fmt(v)+'</b>'+(pct?' <span class="tag '+(pct>0?'tag-red':'tag-green')+'">'+(pct>0?'+':'')+pct+'%</span>':'')+
+        '<span class="was">вписано '+fmt(m.day[cat])+'</span></td>';
+    }).join('');
+    return '<tr><td><b>'+esc(m.id)+'</b></td>'+cells+'<td>'+(diff?'<button class="btn btn-ok btn-sm" data-hour-apply="'+esc(m.id)+'">Применить</button>':'')+'</td></tr>';
+  }).join('');
+}
+
 function renderSettings(){
-  document.getElementById('settings-body').innerHTML=Object.keys(D.settings).map(function(k){
+  document.getElementById('settings-body').innerHTML=Object.keys(D.settings).filter(function(k){return !HOUR_SET.test(k);}).map(function(k){
     return '<label style="display:flex;align-items:center;gap:6px">'+esc(k)+' <input class="s" data-set="'+esc(k)+'" value="'+esc(D.settings[k])+'" inputmode="decimal"></label>';
   }).join('');
 }
@@ -459,6 +604,8 @@ document.addEventListener('change',function(e){
     save({action:'costSetListItem',list:d.list,name:d.name,price:cleanNum(t.value)},'✓ цена сохранена');
   } else if(d.grade){
     save({action:'costSetPrice',grade:d.grade,price:cleanNum(t.value)},'✓ цена сохранена');
+  } else if(d.hour){
+    save({action:'costSetHour',machine:d.hour,field:d.f,value:d.f==='auto'?(t.checked?'1':''):cleanNum(t.value)});
   } else if(d.mach){
     save({action:'costSetMachine',machine:d.mach,field:d.f,value:cleanNum(t.value)});
   } else if(d.set){
@@ -485,14 +632,21 @@ document.addEventListener('click',function(e){
     if(confirm(t.dataset.discard==='ALL'?'Отменить все правки черновика?':'Отменить черновик формы '+t.dataset.discard+'?'))
       save({action:'costDiscardPending',id:t.dataset.discard},'✓ черновик отменён');
   } else if(t.dataset.listAdd){
-    var L=t.dataset.listAdd,pre=L==='color'?'nc':'np';
+    var L=t.dataset.listAdd,pre={color:'nc',pack:'np',salary:'ns',admin:'na'}[L];
     var nm=document.getElementById(pre+'-name').value.trim();
     if(!nm){alert('Введите название');return;}
     save({action:'costSetListItem',list:L,name:nm,price:cleanNum(document.getElementById(pre+'-price').value)},'✓ добавлено')
       .then(function(){document.getElementById(pre+'-name').value='';document.getElementById(pre+'-price').value='';});
   } else if(t.dataset.listDel){
-    if(confirm('Удалить «'+t.dataset.name+'»? У форм, где он выбран, расчёт покажет ошибку.'))
+    var forms=t.dataset.listDel==='color'||t.dataset.listDel==='pack';
+    if(confirm('Удалить «'+t.dataset.name+'»?'+(forms?' У форм, где он выбран, расчёт покажет ошибку.':'')))
       save({action:'costDeleteListItem',list:t.dataset.listDel,name:t.dataset.name},'✓ удалено');
+  } else if(t.dataset.hourApply){
+    var hm=D.machines.find(function(x){return x.id===t.dataset.hourApply;}),hc=calcHours()[t.dataset.hourApply];
+    if(!hm||!hc) return;
+    var lines=Object.keys(hc.cats).map(function(c){return c+': '+fmt(hm.day[c])+' → '+fmt(hc.cats[c]);}).join('\n');
+    if(confirm('Записать в «Станки» для '+hm.id+' (сум/сутки)?\n\n'+lines+'\n\nЦены всех деталей на этом станке пересчитаются.'))
+      save({action:'costApplyHour',machine:hm.id,days:JSON.stringify(hc.cats)},'✓ сутки станка обновлены');
   } else if(t.id==='lux-now'){
     save({action:'costLuxNow'},'✓ цены LUX проверены');
   } else if(t.id==='ng-add'){
