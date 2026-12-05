@@ -233,6 +233,14 @@ input.pend{background:var(--amber-bg);border-color:var(--amber);font-weight:600}
   <div class="panel" id="tab-hour">
     <div id="hour-old" class="msg msg-info" style="display:none">Вкладке нужен новый Cost.gs в Apps Script: вставьте его и сделайте новую версию развёртывания.</div>
     <div class="card">
+      <div class="card-head"><span class="card-title">Куда уходят деньги — весь цех за месяц</span><span class="muted" id="where-sum"></span></div>
+      <div class="scroll"><table>
+        <thead><tr><th>Статья</th><th class="num">сум/мес</th><th class="num">% от итога</th><th style="width:40%"></th><th>Как посчитано</th></tr></thead>
+        <tbody id="where-body"></tbody>
+      </table></div>
+      <div class="hint">Самая крупная статья — сверху. Считаются только станки, у которых есть итог (вписан кВт).</div>
+    </div>
+    <div class="card">
       <div class="card-head"><span class="card-title">Сколько стоит станок, сум</span><span class="muted" id="hour-sum"></span></div>
       <div class="scroll"><table>
         <thead><tr><th>Станок</th><th class="num">Электричество<br>/мес</th><th class="num">Зарплата + админ.<br>/мес</th><th class="num">KPI наладчиков<br>/мес</th>
@@ -245,6 +253,16 @@ input.pend{background:var(--amber-bg);border-color:var(--amber);font-weight:600}
         KPI = (младший + старший, если станок в авто-режиме) × рабочих дней, при 100% нормы. Амортизация = цена $ × курс ÷ (лет × 12).<br>
         Сутки = месяц ÷ рабочих дней. Час = сутки ÷ часов в сутки (из вкладки «Станки»).
       </div>
+    </div>
+    <div class="card">
+      <div class="card-head"><span class="card-title">Электроэнергия</span><span class="muted" id="el-sum"></span></div>
+      <div class="scroll"><table>
+        <thead><tr><th>Станок</th><th class="num">кВт<br>станок + доп.</th><th class="num">Загрузка</th><th class="num">кВт·ч<br>в час</th><th class="num">кВт·ч<br>в сутки</th>
+          <th class="num">кВт·ч<br>в месяц</th><th class="num">сум<br>в час</th><th class="num">сум<br>в сутки</th><th class="num">сум<br>в месяц</th></tr></thead>
+        <tbody id="el-body"></tbody>
+        <tfoot id="el-foot"></tfoot>
+      </table></div>
+      <div class="hint">кВт·ч в час = кВт × загрузка. Сутки — × часов в сутки станка, месяц — × рабочих дней. Сумма — × тариф. Станки без кВт в итог не входят.</div>
     </div>
     <div class="card">
       <div class="card-head"><span class="card-title">Данные станков</span></div>
@@ -535,16 +553,60 @@ function renderHour(){
   document.getElementById('hour-old').style.display=old?'block':'none';
   if(old) return;
   var C=calcHours(),ok=0,total=0;
+  // % статьи от итога станка; самая крупная статья станка — красным
+  function part(v,c){
+    if(!v) return '<td class="num">—</td>';
+    if(c.month==null) return '<td class="num">'+fmt(v)+'</td>';
+    var big=Math.max(c.elec,c.share,c.kpi,c.amort,c.repair)===v;
+    return '<td class="num"'+(big?' style="color:var(--red);font-weight:600"':'')+'>'+fmt(v)+'<span class="was">'+fmt(v/c.month*100)+'%</span></td>';
+  }
+  // структура расходов всего цеха
+  var W={elec:0,kpi:0,amort:0,repair:0,share:0},n=0;
+  for(var id in C) if(C[id].month!=null){n++;['elec','kpi','amort','repair','share'].forEach(function(k){W[k]+=C[id][k];});}
+  var shareAll=sumList(D.salary)+sumList(D.admin),cover=shareAll>0?W.share/shareAll:0;
+  var items=[
+    {name:'Электричество',v:W.elec,how:'кВт × загрузка × тариф × часы × дни, по '+n+' станкам'},
+    {name:'Амортизация станков',v:W.amort,how:'цена $ × курс ÷ (срок × 12)'},
+    {name:'KPI наладчиков',v:W.kpi,how:'ставка × рабочих дней × станков'},
+    {name:'Ремонт',v:W.repair,how:'сум/мес по станкам'}];
+  (D.salary||[]).forEach(function(x){if(x.price>0)items.push({name:'Зарплата: '+x.name,v:x.price*cover,how:'оклад в месяц'});});
+  (D.admin||[]).forEach(function(x){if(x.price>0)items.push({name:'Админ.: '+x.name,v:x.price*cover,how:'в месяц'});});
+  items.sort(function(a,b){return b.v-a.v;});
+  var wsum=items.reduce(function(s,x){return s+x.v;},0),top=items.length?items[0].v:0;
+  document.getElementById('where-body').innerHTML=items.map(function(x,i){
+    var pct=wsum?x.v/wsum*100:0;
+    return '<tr'+(i===0?' style="color:var(--red);font-weight:600"':'')+'><td>'+esc(x.name)+'</td><td class="num">'+fmt(x.v)+'</td><td class="num">'+fmt(pct,1)+'%</td>'+
+      '<td><div style="height:10px;border-radius:5px;background:'+(i===0?'var(--red)':'var(--blue)')+';width:'+(top?x.v/top*100:0)+'%"></div></td>'+
+      '<td class="muted" style="font-weight:400;font-size:12px">'+esc(x.how)+'</td></tr>';
+  }).join('')+(wsum?'<tr style="font-weight:700;background:var(--surface2)"><td>Итого</td><td class="num">'+fmt(wsum)+'</td><td class="num">100%</td><td></td><td></td></tr>':'');
+  document.getElementById('where-sum').textContent=wsum?fmt(wsum)+' сум/мес'+(cover<0.999&&shareAll?' · общие расходы учтены на '+fmt(cover*100)+'% (не у всех станков есть итог)':''):'';
   document.getElementById('hour-res').innerHTML=D.hour.filter(function(h){return C[h.id];}).map(function(h){
     var c=C[h.id],mach=D.machines.find(function(m){return m.id===h.id;});
     if(c.month!=null){ok++;total+=c.month;}
     return '<tr><td><b>'+esc(h.id)+'</b> <span class="muted">'+esc(mach.model)+'</span>'+(h.auto?' <span class="tag tag-blue">авто</span>':'')+'</td>'+
-      '<td class="num">'+fmt(c.elec)+'</td><td class="num">'+fmt(c.share)+'</td><td class="num">'+fmt(c.kpi)+'</td>'+
-      '<td class="num">'+(c.amort?fmt(c.amort):'—')+'</td><td class="num">'+(c.repair?fmt(c.repair):'—')+'</td>'+
+      part(c.elec,c)+part(c.share,c)+part(c.kpi,c)+part(c.amort,c)+part(c.repair,c)+
       (c.month!=null?'<td class="num total">'+fmt(c.month)+'</td><td class="num">'+fmt(c.day)+'</td><td class="num price">'+fmt(c.hour)+'<div class="muted" style="font-size:11px;font-weight:400">'+fmt(c.hd,1)+' ч/сут</div></td>'
         :'<td colspan="3" class="why">'+esc(c.why.join(', '))+'</td>')+'</tr>';
   }).join('')||'<tr><td colspan="9" class="muted" style="padding:16px">Нет станков</td></tr>';
   document.getElementById('hour-sum').textContent=ok?'все посчитанные станки: '+fmt(total)+' сум/мес':'';
+  // электроэнергия: кВт·ч и сумма по станкам и итог
+  var tariff=settingsVal('Тариф эл., сум/кВт·ч',''),days=settingsVal('Рабочих дней в месяц',26);
+  if(!(days>0)) days=26;
+  var T={kw:0,h:0,d:0,m:0,sh:0,sd:0,sm:0},elRows=[];
+  D.hour.filter(function(h){return C[h.id];}).forEach(function(h){
+    var c=C[h.id],kw=h.kw>0?h.kw+(h.kwAux>0?h.kwAux:0):0,load=h.load===''?60:h.load;
+    if(!kw){elRows.push('<tr><td><b>'+esc(h.id)+'</b></td><td colspan="8" class="why">нет кВт</td></tr>');return;}
+    var kh=kw*load/100,kd=kh*c.hd,km=kd*days,t=tariff>0?tariff:null;
+    T.kw+=kw;T.h+=kh;T.d+=kd;T.m+=km;if(t){T.sh+=kh*t;T.sd+=kd*t;T.sm+=km*t;}
+    elRows.push('<tr><td><b>'+esc(h.id)+'</b></td><td class="num">'+fmt(kw,1)+'</td><td class="num">'+fmt(load)+'%</td>'+
+      '<td class="num">'+fmt(kh,1)+'</td><td class="num">'+fmt(kd)+'</td><td class="num">'+fmt(km)+'</td>'+
+      '<td class="num">'+(t?fmt(kh*t):'—')+'</td><td class="num">'+(t?fmt(kd*t):'—')+'</td><td class="num total">'+(t?fmt(km*t):'—')+'</td></tr>');
+  });
+  document.getElementById('el-body').innerHTML=elRows.join('');
+  document.getElementById('el-foot').innerHTML='<tr style="background:var(--surface2);font-weight:700"><td>Итого</td><td class="num">'+fmt(T.kw,1)+'</td><td></td>'+
+    '<td class="num">'+fmt(T.h,1)+'</td><td class="num">'+fmt(T.d)+'</td><td class="num">'+fmt(T.m)+'</td>'+
+    '<td class="num">'+(tariff>0?fmt(T.sh):'—')+'</td><td class="num">'+(tariff>0?fmt(T.sd):'—')+'</td><td class="num price">'+(tariff>0?fmt(T.sm):'—')+'</td></tr>';
+  document.getElementById('el-sum').textContent=fmt(T.m)+' кВт·ч/мес'+(tariff>0?' · '+fmt(T.sm)+' сум/мес':' · нет тарифа');
   function inp(h,f,cls,ph){return '<td class="num"><input class="'+cls+'" data-hour="'+esc(h.id)+'" data-f="'+f+'" value="'+esc(h[f])+'" inputmode="decimal" placeholder="'+(ph||'—')+'"></td>';}
   document.getElementById('hour-in').innerHTML=D.hour.filter(function(h){return C[h.id];}).map(function(h){
     return '<tr><td><b>'+esc(h.id)+'</b></td>'+inp(h,'kw','s')+inp(h,'kwAux','s')+inp(h,'load','s','60')+inp(h,'weight','xs','1')+
