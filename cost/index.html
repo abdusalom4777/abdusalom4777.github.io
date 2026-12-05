@@ -233,6 +233,17 @@ input.pend{background:var(--amber-bg);border-color:var(--amber);font-weight:600}
   <div class="panel" id="tab-hour">
     <div id="hour-old" class="msg msg-info" style="display:none">Вкладке нужен новый Cost.gs в Apps Script: вставьте его и сделайте новую версию развёртывания.</div>
     <div class="card">
+      <div class="card-head"><span class="card-title">Расчёт по одному станку</span>
+        <label class="toolbar" style="gap:6px">Станок <select id="one-mach" style="min-width:180px"></select></label></div>
+      <div class="grid-form nd" id="one-in"></div>
+      <div class="nd-res" id="one-res"></div>
+      <div class="scroll" style="margin-top:12px"><table>
+        <thead><tr><th>Статья</th><th>Как посчитано</th><th class="num">сум/мес</th><th class="num">сум/сутки</th><th class="num">сум/час</th><th class="num">%</th><th style="width:22%"></th></tr></thead>
+        <tbody id="one-body"></tbody>
+      </table></div>
+      <div class="hint">Клетки сверху — те же, что в «Данных станков»: правка сохраняется в таблицу и сразу пересчитывает. Самая большая статья — красным.</div>
+    </div>
+    <div class="card">
       <div class="card-head"><span class="card-title">Куда уходят деньги — весь цех за месяц</span><span class="muted" id="where-sum"></span></div>
       <div class="scroll"><table>
         <thead><tr><th>Статья</th><th class="num">сум/мес</th><th class="num">% от итога</th><th style="width:40%"></th><th>Как посчитано</th></tr></thead>
@@ -351,17 +362,24 @@ function load(){
 }
 // Очередь: правки не теряются, пока сервер сохраняет предыдущую. Перерисовка — только когда очередь пуста,
 // и с сохранением клетки, в которой сейчас курсор (её набранное значение не затирается).
-var saveQueue=[],saving=false;
+var saveQueue=[],saving=false,needReload=false,staleAll=false;
 function save(body,okText){
   return new Promise(function(done){saveQueue.push({body:body,ok:okText,done:done});pumpSave();});
 }
+// Лёгкие правки (клетки станко-часа, параметры, статьи расходов) уже пересчитаны на экране:
+// сервер их только записывает и не перечитывает всю таблицу. Полный ответ берём, только когда очередь пуста.
 function pumpSave(){
   if(saving) return;
   var job=saveQueue.shift(); if(!job) return;
   saving=busy=true; sync('','сохранение…'+(saveQueue.length?' (ещё '+saveQueue.length+')':''));
   api(job.body).then(function(res){
-    // промежуточный ответ не содержит правок, что ещё в очереди, — берём данные сервера только в конце
-    if(!saveQueue.length){D=res;sync('ok',job.ok||'✓ сохранено');alertBox('');renderKeepFocus();}
+    if(!res.light){ if(saveQueue.length) needReload=true; else {D=res;needReload=false;renderKeepFocus();} }
+    if(saveQueue.length) return;
+    sync('ok',job.ok||'✓ сохранено');alertBox('');
+    if(needReload) return api({action:'costGetAll'}).then(function(r){
+      if(saveQueue.length) return; // пока перечитывали, появились новые правки — перечитаем после них
+      D=r;needReload=false;renderKeepFocus();
+    });
   }).catch(handleErr).then(function(){saving=busy=false;job.done();pumpSave();});
 }
 function fieldKey(el){
@@ -369,18 +387,19 @@ function fieldKey(el){
   var d=el.dataset,k=[];for(var x in d)k.push(x+'='+d[x]);
   return k.length?k.sort().join('&'):(el.id?'#'+el.id:'');
 }
-function renderKeepFocus(){
-  var a=document.activeElement,key=(a&&a.tagName==='INPUT')?fieldKey(a):'',val=key?a.value:null,s=null,e=null;
+// Перерисовать, не сбивая курсор и набранное в клетке
+function renderKeepFocus(fn){
+  var a=document.activeElement,key=(a&&(a.tagName==='INPUT'||a.tagName==='SELECT'))?fieldKey(a):'',val=key?a.value:null,s=null,e=null;
   try{s=a.selectionStart;e=a.selectionEnd;}catch(x){}
-  renderAll();
+  (fn||renderAll)();
   if(!key) return;
-  var b=[].find.call(document.querySelectorAll('input'),function(x){return fieldKey(x)===key;});
+  var b=[].find.call(document.querySelectorAll('input,select'),function(x){return fieldKey(x)===key;});
   if(!b) return;
   if(b.type!=='checkbox') b.value=val;
   b.focus();
   try{if(s!=null)b.setSelectionRange(s,e);}catch(x){}
 }
-// Сразу пересчитать на экране, не дожидаясь сервера
+// Сразу пересчитать на экране, не дожидаясь сервера (только видимую вкладку станко-часа — быстро)
 function applyLocal(d,t){
   var n=function(v){v=cleanNum(v);return v===''?'':parseFloat(v);};
   if(d.hour){var h=(D.hour||[]).find(function(x){return x.id===d.hour;});if(h)h[d.f]=d.f==='auto'?t.checked:n(t.value);}
@@ -388,7 +407,8 @@ function applyLocal(d,t){
   else if(d.list){var L=D[{color:'colors',pack:'packs',salary:'salary',admin:'admin'}[d.list]]||[];
     var it=L.find(function(x){return x.name===d.name;});if(it)it.price=n(t.value);}
   else return;
-  setTimeout(renderKeepFocus,0); // после того как Tab/клик перевёл курсор в следующую клетку
+  staleAll=true; // остальные вкладки перерисуются при открытии
+  setTimeout(function(){renderKeepFocus(renderHour);},0); // после того как Tab/клик перевёл курсор дальше
 }
 
 // ---- расчёт ----
@@ -582,15 +602,54 @@ function calcHours(){
     if(day!=null) D.cats.forEach(function(c){
       if(mach.day[c]!=='') cats[c]=Math.round(day*(1+settingsVal('Надбавка '+c+' %',0)/100));
     });
-    out[h.id]={why:why,elec:elec,share:share,kpi:kpi,amort:amort,repair:repair,month:month,day:day,hour:day!=null?day/hd:null,hd:hd,cats:cats};
+    var sal=sumList(D.salary),adm=sumList(D.admin);
+    out[h.id]={why:why,elec:elec,share:share,kpi:kpi,amort:amort,repair:repair,month:month,day:day,hour:day!=null?day/hd:null,hd:hd,cats:cats,
+      // подробности — для расчёта по одному станку
+      salShare:wsum>0?sal*wt(h)/wsum:0,admShare:wsum>0?adm*wt(h)/wsum:0,sal:sal,adm:adm,w:wt(h),wsum:wsum,n:rows.filter(function(x){return wt(x)>0;}).length,
+      kw:h.kw,kwAux:h.kwAux>0?h.kwAux:0,load:load,tariff:tariff,days:days,kpiJ:kpiJ,kpiS:kpiS,juniors:juniors,usd:h.usd,kurs:kurs,years:h.years};
   });
   return out;
+}
+// ---- расчёт по одному станку ----
+function renderOne(C){
+  var sel=document.getElementById('one-mach'),ids=D.hour.filter(function(h){return C[h.id];}).map(function(h){return h.id;});
+  if(!ids.length) return;
+  var id=lsGet('cost_one','');if(ids.indexOf(id)<0) id=ids[0];
+  var lbl={};D.machines.forEach(function(m){lbl[m.id]=m.id+' · '+m.model;});
+  sel.innerHTML=ids.map(function(x){return '<option value="'+esc(x)+'"'+(x===id?' selected':'')+'>'+esc(lbl[x]||x)+'</option>';}).join('');
+  var h=D.hour.find(function(x){return x.id===id;}),c=C[id];
+  function f(fld,label,ph,cls){return '<label>'+label+'<input class="'+(cls||'s')+'" data-hour="'+esc(id)+'" data-f="'+fld+'" data-one="1" value="'+esc(h[fld])+'" inputmode="decimal" placeholder="'+(ph||'—')+'"></label>';}
+  document.getElementById('one-in').innerHTML=f('kw','кВт станка')+f('kwAux','кВт доп.')+f('load','Загрузка %','60')+f('weight','Вес','1','xs')+
+    f('usd','Цена станка, $','','n')+f('years','Срок, лет','','xs')+f('repair','Ремонт, сум/мес','','n')+
+    '<label>Часов в сутки<input class="s" value="'+esc(c.hd)+'" disabled title="меняется во вкладке «Станки»"></label>';
+  document.getElementById('one-res').innerHTML=c.month!=null?
+    '<div><span class="k">За час</span><span class="big">'+fmt(c.hour)+' сўм</span></div>'+
+    '<div><span class="k">За сутки ('+fmt(c.hd,1)+' ч)</span><span class="v">'+fmt(c.day)+'</span></div>'+
+    '<div><span class="k">За месяц ('+fmt(c.days)+' дн)</span><span class="pr">'+fmt(c.month)+' сўм</span></div>'
+    :'<div style="color:#ff9a9a">Не хватает: '+esc(c.why.join(', '))+'</div>';
+  var per=c.hd*c.days,pw=c.wsum?' × вес '+fmt(c.w,2)+' ÷ сумма весов '+fmt(c.wsum,2):'';
+  var rows=[
+    {n:'Электричество',v:c.elec,how:c.elec!=null?fmt(c.kw,1)+(c.kwAux?' + '+fmt(c.kwAux,1):'')+' кВт × '+fmt(c.load)+'% × '+fmt(c.tariff)+' сум × '+fmt(c.hd,1)+' ч × '+fmt(c.days)+' дн':'нет кВт или тарифа'},
+    {n:'Зарплата (доля)',v:c.salShare,how:fmt(c.sal)+' в месяц'+pw},
+    {n:'Админ. расходы (доля)',v:c.admShare,how:fmt(c.adm)+' в месяц'+pw},
+    {n:'KPI наладчиков',v:c.kpi,how:'('+fmt(c.kpiJ)+' × '+fmt(c.juniors)+' младш. + '+fmt(c.kpiS)+' старш.) × '+fmt(c.days)+' дн'},
+    {n:'Амортизация',v:c.amort,how:c.usd>0?'$'+fmt(c.usd)+' × '+fmt(c.kurs)+' ÷ ('+fmt(c.years)+' г × 12)':'цена станка не указана'},
+    {n:'Ремонт',v:c.repair,how:'вписано в месяц'}];
+  var tot=rows.reduce(function(s,r){return s+(r.v||0);},0),top=Math.max.apply(null,rows.map(function(r){return r.v||0;}));
+  document.getElementById('one-body').innerHTML=rows.map(function(r){
+    var big=r.v&&r.v===top,st=big?' style="color:var(--red);font-weight:600"':'';
+    return '<tr'+st+'><td>'+r.n+'</td><td class="muted" style="font-weight:400;font-size:12px">'+esc(r.how)+'</td>'+
+      '<td class="num">'+(r.v!=null?fmt(r.v):'—')+'</td><td class="num">'+(r.v!=null?fmt(r.v/c.days):'—')+'</td><td class="num">'+(r.v!=null&&per?fmt(r.v/per):'—')+'</td>'+
+      '<td class="num">'+(r.v!=null&&tot?fmt(r.v/tot*100,1)+'%':'—')+'</td>'+
+      '<td><div style="height:10px;border-radius:5px;background:'+(big?'var(--red)':'var(--blue)')+';width:'+(top&&r.v?r.v/top*100:0)+'%"></div></td></tr>';
+  }).join('')+(c.month!=null?'<tr style="font-weight:700;background:var(--surface2)"><td>Итого</td><td></td><td class="num">'+fmt(c.month)+'</td><td class="num">'+fmt(c.day)+'</td><td class="num">'+fmt(c.hour)+'</td><td class="num">100%</td><td></td></tr>':'');
 }
 function renderHour(){
   var old=!D.hour;
   document.getElementById('hour-old').style.display=old?'block':'none';
   if(old) return;
   var C=calcHours(),ok=0,total=0;
+  renderOne(C);
   // % статьи от итога станка; самая крупная статья станка — красным
   function part(v,c){
     if(!v) return '<td class="num">—</td>';
@@ -701,17 +760,19 @@ document.addEventListener('change',function(e){
     } else save({action:'costSetMold',id:d.mold,field:d.f,value:t.value});
   } else if(d.list){
     applyLocal(d,t);
-    save({action:'costSetListItem',list:d.list,name:d.name,price:cleanNum(t.value)},'✓ цена сохранена');
+    save({action:'costSetListItem',list:d.list,name:d.name,price:cleanNum(t.value),light:1},'✓ цена сохранена');
   } else if(d.grade){
     save({action:'costSetPrice',grade:d.grade,price:cleanNum(t.value)},'✓ цена сохранена');
+  } else if(t.id==='one-mach'){
+    lsSet('cost_one',t.value);renderHour();
   } else if(d.hour){
     applyLocal(d,t);
-    save({action:'costSetHour',machine:d.hour,field:d.f,value:d.f==='auto'?(t.checked?'1':''):cleanNum(t.value)});
+    save({action:'costSetHour',machine:d.hour,field:d.f,value:d.f==='auto'?(t.checked?'1':''):cleanNum(t.value),light:1});
   } else if(d.mach){
     save({action:'costSetMachine',machine:d.mach,field:d.f,value:cleanNum(t.value)});
   } else if(d.set){
     applyLocal(d,t);
-    save({action:'costSetSetting',name:d.set,value:cleanNum(t.value)});
+    save({action:'costSetSetting',name:d.set,value:cleanNum(t.value),light:1});
   } else if(t.id==='t-margin'||t.id==='t-vat'){
     lsSet('cost_'+t.id,t.checked?'1':'');renderMolds();
   } else if(t.id==='t-problems'||t.id==='t-pending') renderMolds();
@@ -722,6 +783,7 @@ document.addEventListener('click',function(e){
     document.querySelectorAll('.tab').forEach(function(b){b.classList.toggle('active',b===t);});
     document.querySelectorAll('.panel').forEach(function(p){p.classList.toggle('active',p.id==='tab-'+t.dataset.tab);});
     lsSet('cost_tab',t.dataset.tab);
+    if(staleAll&&D){staleAll=false;renderAll();}
   } else if(t.dataset.accept){
     save({action:'costAcceptLux',grade:t.dataset.accept},'✓ цена принята');
   } else if(t.dataset.apply){
