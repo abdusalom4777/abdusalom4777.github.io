@@ -250,7 +250,7 @@ input.pend{background:var(--amber-bg);border-color:var(--amber);font-weight:600}
       <div class="hint">
         Электричество = (кВт станка + кВт доп.) × загрузка % × тариф × часов в сутки × рабочих дней.
         Зарплата и админ. расходы цеха делятся между станками <b>по весу</b> (вес 2 платит вдвое больше, чем вес 1; вес 0 — не участвует).<br>
-        KPI = (младший + старший, если станок в авто-режиме) × рабочих дней, при 100% нормы. Амортизация = цена $ × курс ÷ (лет × 12).<br>
+        KPI = (ставка младшего × число младших наладчиков + ставка старшего) × рабочих дней, на каждый станок, при 100% нормы. Амортизация = цена $ × курс ÷ (лет × 12).<br>
         Сутки = месяц ÷ рабочих дней. Час = сутки ÷ часов в сутки (из вкладки «Станки»).
       </div>
     </div>
@@ -268,7 +268,7 @@ input.pend{background:var(--amber-bg);border-color:var(--amber);font-weight:600}
       <div class="card-head"><span class="card-title">Данные станков</span></div>
       <div class="scroll"><table>
         <thead><tr><th>Станок</th><th class="num">кВт станка</th><th class="num">кВт доп.<br><span style="font-weight:400">чиллер, компрессор…</span></th><th class="num">Загрузка %</th>
-          <th class="num">Вес</th><th class="num">Цена станка, $</th><th class="num">Срок, лет</th><th class="num">Ремонт, сум/мес</th><th>Авто</th></tr></thead>
+          <th class="num">Вес</th><th class="num">Цена станка, $</th><th class="num">Срок, лет</th><th class="num">Ремонт, сум/мес</th></tr></thead>
         <tbody id="hour-in"></tbody>
       </table></div>
       <div class="hint">Загрузка — какая доля паспортной мощности реально тратится (ТЭНы и мотор не всё время на максимуме), обычно 50–70%. Цена станка пустая — амортизации нет.</div>
@@ -545,12 +545,15 @@ function renderMachines(){
   }).join('');
 }
 // ---- станко-час ----
-var HOUR_SET=/^(Тариф эл|Рабочих дней|KPI |Надбавка )/;
+var HOUR_SET=/^(Тариф эл|Рабочих дней|KPI |Младших наладчиков|Надбавка )/;
+// подписи параметров на экране (ключи в таблице не меняются)
+var SET_LABEL={'KPI старшего (авто), сум/станок/сутки':'KPI старшего, сум/станок/сутки'};
 function sumList(L){return (L||[]).reduce(function(s,x){return s+(x.price>0?x.price:0);},0);}
 function calcHours(){
   var out={},hours=D.hour||[];
   var tariff=settingsVal('Тариф эл., сум/кВт·ч',''),days=settingsVal('Рабочих дней в месяц',26);
   var kpiJ=settingsVal('KPI младшего, сум/станок/сутки',25000),kpiS=settingsVal('KPI старшего (авто), сум/станок/сутки',10000);
+  var juniors=settingsVal('Младших наладчиков, чел',3);
   var kurs=settingsVal('Курс $',0);
   if(!(days>0)) days=26;
   var shared=sumList(D.salary)+sumList(D.admin);
@@ -565,7 +568,7 @@ function calcHours(){
     else if(!(tariff>0)) why.push('нет тарифа эл.');
     else elec=(h.kw+(h.kwAux>0?h.kwAux:0))*load/100*tariff*hd*days;
     var share=wsum>0?shared*wt(h)/wsum:0;
-    var kpi=(kpiJ+(h.auto?kpiS:0))*days;
+    var kpi=(kpiJ*juniors+kpiS)*days;
     var amort=0;
     if(h.usd>0){
       if(!(kurs>0)) why.push('нет курса $');
@@ -602,7 +605,7 @@ function renderHour(){
   var items=[
     {name:'Электричество',v:W.elec,how:'кВт × загрузка × тариф × часы × дни, по '+n+' станкам'},
     {name:'Амортизация станков',v:W.amort,how:'цена $ × курс ÷ (срок × 12)'},
-    {name:'KPI наладчиков',v:W.kpi,how:'ставка × рабочих дней × станков'},
+    {name:'KPI наладчиков',v:W.kpi,how:'(младший × '+fmt(settingsVal('Младших наладчиков, чел',3))+' чел + старший) × дни × станки'},
     {name:'Ремонт',v:W.repair,how:'сум/мес по станкам'}];
   (D.salary||[]).forEach(function(x){if(x.price>0)items.push({name:'Зарплата: '+x.name,v:x.price*cover,how:'оклад в месяц'});});
   (D.admin||[]).forEach(function(x){if(x.price>0)items.push({name:'Админ.: '+x.name,v:x.price*cover,how:'в месяц'});});
@@ -618,7 +621,7 @@ function renderHour(){
   document.getElementById('hour-res').innerHTML=D.hour.filter(function(h){return C[h.id];}).map(function(h){
     var c=C[h.id],mach=D.machines.find(function(m){return m.id===h.id;});
     if(c.month!=null){ok++;total+=c.month;}
-    return '<tr><td><b>'+esc(h.id)+'</b> <span class="muted">'+esc(mach.model)+'</span>'+(h.auto?' <span class="tag tag-blue">авто</span>':'')+'</td>'+
+    return '<tr><td><b>'+esc(h.id)+'</b> <span class="muted">'+esc(mach.model)+'</span>'+'</td>'+
       part(c.elec,c)+part(c.share,c)+part(c.kpi,c)+part(c.amort,c)+part(c.repair,c)+
       (c.month!=null?'<td class="num total">'+fmt(c.month)+'</td><td class="num">'+fmt(c.day)+'</td><td class="num price">'+fmt(c.hour)+'<div class="muted" style="font-size:11px;font-weight:400">'+fmt(c.hd,1)+' ч/сут</div></td>'
         :'<td colspan="3" class="why">'+esc(c.why.join(', '))+'</td>')+'</tr>';
@@ -645,8 +648,7 @@ function renderHour(){
   function inp(h,f,cls,ph){return '<td class="num"><input class="'+cls+'" data-hour="'+esc(h.id)+'" data-f="'+f+'" value="'+esc(h[f])+'" inputmode="decimal" placeholder="'+(ph||'—')+'"></td>';}
   document.getElementById('hour-in').innerHTML=D.hour.filter(function(h){return C[h.id];}).map(function(h){
     return '<tr><td><b>'+esc(h.id)+'</b></td>'+inp(h,'kw','s')+inp(h,'kwAux','s')+inp(h,'load','s','60')+inp(h,'weight','xs','1')+
-      inp(h,'usd','n')+inp(h,'years','xs')+inp(h,'repair','n')+
-      '<td><input type="checkbox" data-hour="'+esc(h.id)+'" data-f="auto"'+(h.auto?' checked':'')+'></td></tr>';
+      inp(h,'usd','n')+inp(h,'years','xs')+inp(h,'repair','n')+'</tr>';
   }).join('');
   [['salary','salary-body',D.salary,'sum-salary'],['admin','admin-body',D.admin,'sum-admin']].forEach(function(L){
     document.getElementById(L[1]).innerHTML=(L[2]||[]).map(function(x){
@@ -657,7 +659,7 @@ function renderHour(){
   });
   document.getElementById('hour-shared').textContent='итого '+fmt(sumList(D.salary)+sumList(D.admin))+' сум/мес';
   document.getElementById('hour-settings').innerHTML=Object.keys(D.settings).filter(function(k){return HOUR_SET.test(k);}).map(function(k){
-    return '<label style="display:flex;align-items:center;gap:6px">'+esc(k)+' <input class="n" data-set="'+esc(k)+'" value="'+esc(D.settings[k])+'" inputmode="decimal" placeholder="впишите"></label>';
+    return '<label style="display:flex;align-items:center;gap:6px">'+esc(SET_LABEL[k]||k)+' <input class="n" data-set="'+esc(k)+'" value="'+esc(D.settings[k])+'" inputmode="decimal" placeholder="впишите"></label>';
   }).join('');
   document.getElementById('hour-cmp-head').innerHTML='<tr><th>Станок</th>'+D.cats.map(function(c){return '<th class="num">'+c+'</th>';}).join('')+'<th></th></tr>';
   document.getElementById('hour-cmp').innerHTML=D.machines.filter(function(m){return C[m.id];}).map(function(m){
